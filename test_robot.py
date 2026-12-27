@@ -3,7 +3,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from diddyborg_web import Drive
+from diddyborg_web import Drive, motor_outputs
 from thunderborg import ThunderBorg
 
 
@@ -60,6 +60,13 @@ class ControllerTests(unittest.TestCase):
             ThunderBorg()
         self.bus.close.assert_called_once()
 
+    def test_arrow_directions(self):
+        # Forward, reverse, spin left, spin right in ThunderBorg channel order.
+        self.assertEqual(motor_outputs(1, 1), (0.5, 0.5))
+        self.assertEqual(motor_outputs(-1, -1), (-0.5, -0.5))
+        self.assertEqual(motor_outputs(-1, 1), (-0.5, 0.5))
+        self.assertEqual(motor_outputs(1, -1), (0.5, -0.5))
+
     def test_drive_expires(self):
         board = Mock()
         stopped = threading.Event()
@@ -68,7 +75,7 @@ class ControllerTests(unittest.TestCase):
         self.addCleanup(drive.close)
         drive.set(1, 0.5)
         self.assertTrue(stopped.wait(2))
-        board.set_motors.assert_called_with(0.25, -0.5)
+        board.set_motors.assert_called_with(0.5, 0.25)
 
     def test_camera_only(self):
         drive = Drive(None)

@@ -16,6 +16,11 @@ IMAGE_SIZE = (240, 180)
 FRAME_RATE = 10
 
 
+def motor_outputs(left, right):
+    """Motor A drives the left wheels and B the right. Positive is forward on both."""
+    return left * MAX_POWER, right * MAX_POWER
+
+
 class Drive:
     def __init__(self, board):
         self.board = board
@@ -55,9 +60,7 @@ class Drive:
                     continue
                 try:
                     if time.monotonic() < self.deadline and any(self.speed):
-                        left, right = self.speed
-                        # Preserve the motor mapping and polarity in the original script.
-                        self.board.set_motors(right * MAX_POWER, -left * MAX_POWER)
+                        self.board.set_motors(*motor_outputs(*self.speed))
                         moving = True
                     elif moving:
                         self.board.stop()
