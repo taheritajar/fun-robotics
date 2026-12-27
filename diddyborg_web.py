@@ -3,12 +3,17 @@
 import argparse
 import datetime
 import math
+import os
+import secrets
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+VERSION = "1.1.0"
 MAX_POWER = 0.50  # Default duty cycle until the per-channel load is verified.
 LEASE_SECONDS = 0.65
 IMAGE_SIZE = (240, 180)
@@ -44,12 +49,17 @@ class Drive:
             self.speed = (left, right)
             self.deadline = time.monotonic() + LEASE_SECONDS
 
-    def stop(self):
+    def stop(self, *, shutdown=False):
         with self.lock:
+            if self.closed.is_set():
+                return False
+            if shutdown:
+                self.closed.set()
             self.speed = (0.0, 0.0)
             self.deadline = 0.0
-            if self.board and not self.closed.is_set():
+            if self.board:
                 self.board.stop()
+            return True
 
     def loop(self):
         moving = False
@@ -100,12 +110,20 @@ class Camera:
         self.lock = threading.Condition()
         self.closed = threading.Event()
         try:
+            # The IMX219's 640x480 mode crops the centre. Downscale its
+            # full-field binned mode instead, keeping the MJPEG size unchanged.
+            options = {}
+            if self.camera.camera_properties.get("Model", "").lower() == "imx219":
+                options["raw"] = {"size": (1640, 1232)}
             config = self.camera.create_video_configuration(
                 main={"size": IMAGE_SIZE, "format": "RGB888"},
                 controls={"FrameRate": FRAME_RATE},
+                **options,
             )
             self.camera.configure(config)
             self.camera.start()
+            print("Camera crop (x, y, width, height):",
+                  self.camera.capture_metadata().get("ScalerCrop"), flush=True)
         except BaseException:
             self.camera.close()
             raise
@@ -159,6 +177,19 @@ class Camera:
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+
+
+def running_version():
+    try:
+        revision = subprocess.check_output(
+            ["git", "describe", "--always", "--dirty", "--exclude", "*"],
+            cwd=WEB_DIR.parent, stderr=subprocess.DEVNULL, text=True, timeout=3,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return VERSION
+    return f"{VERSION} ({revision})"
+
+
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/hold": ("index.html", "text/html"),
@@ -202,12 +233,32 @@ class WebServer(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             return  # Viewer disconnected or stopped reading.
 
+    def do_POST(self):
+        if self.path != "/restart":
+            return self.send("Not found", status=404)
+        if self.headers.get("X-DiddyBorg-Instance") != self.server.instance:
+            return self.send("Reload the controls before restarting", status=403)
+
+        drive = self.server.drive
+        try:
+            if not drive.stop(shutdown=True):
+                return self.send("Already stopping", status=409)
+        except Exception as exc:
+            return self.send(f"Stop failed: {exc}. Check the robot.", status=503)
+        try:
+            self.send("Restarting", status=202)
+        finally:
+            self.server.restart = True
+            self.server.shutdown()
+
     def do_GET(self):
         path = urlsplit(self.path).path
         drive = self.server.drive
         if path in ASSETS:
             content, mime = self.server.assets[path]
             self.send(content, mime + "; charset=utf-8")
+        elif path == "/instance":
+            self.send(self.server.instance)
         elif path == "/battery":
             voltage = drive.voltage
             self.send(f"Battery: {voltage:.2f} V" if voltage is not None else "")
@@ -270,6 +321,8 @@ class WebServer(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    version = running_version()
+    parser.add_argument("--version", action="version", version=version)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bus", type=int, default=1)
@@ -293,12 +346,18 @@ def main():
         drive = Drive(board, args.max_power / 100)
         camera = Camera(flip=not args.no_flip)
         server = ThreadingHTTPServer((args.host, args.port), WebServer)
+        server.restart = False
+        server.instance = secrets.token_hex(16)
         server.assets = {
             route: ((WEB_DIR / name).read_bytes(), mime)
             for route, (name, mime) in ASSETS.items()
         }
+        for route in ("/", "/hold", "/touch"):
+            page, mime = server.assets[route]
+            page = page.replace(b"{{version}}", version.encode())
+            server.assets[route] = page.replace(b"{{instance}}", server.instance.encode()), mime
         server.drive, server.camera, server.photo_dir = drive, camera, args.photo_dir
-        print(f"Listening on http://{args.host}:{args.port}", flush=True)
+        print(f"DiddyBorg {version} listening on http://{args.host}:{args.port}", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopping...")
@@ -313,6 +372,9 @@ def main():
         finally:
             if camera:
                 camera.close()
+
+    if server and server.restart:
+        os.execl("/bin/sh", "sh", str(WEB_DIR.parent / "start.sh"), *sys.argv[1:])
 
 
 if __name__ == "__main__":

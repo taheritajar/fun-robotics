@@ -9,6 +9,51 @@ from thunderborg import ThunderBorg
 
 
 class WebServerTests(unittest.TestCase):
+    def test_restart(self):
+        handler = WebServer.__new__(WebServer)
+        handler.server = Mock(instance="current", restart=False)
+        board = Mock()
+        drive = handler.server.drive = Drive(board)
+        self.addCleanup(drive.close)
+        handler.send = Mock()
+        handler.path = "/restart"
+        handler.headers = {}
+        handler.do_POST()
+        self.assertFalse(handler.server.restart)
+        handler.headers["X-DiddyBorg-Instance"] = "current"
+        handler.do_POST()
+        board.stop.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            drive.set(1, 1)
+        self.assertTrue(handler.server.restart)
+        handler.server.shutdown.assert_called_once()
+
+    def test_relaunch_after_cleanup(self):
+        import diddyborg_web as app
+        with patch.object(app, "Camera") as camera, patch.object(
+            app, "ThreadingHTTPServer"
+        ) as http, patch.object(app.os, "execl") as launch, patch.object(
+            app.sys, "argv", ["robot", "--camera-only", "--max-power", "40", "--photo-dir", "."]
+        ):
+            server = http.return_value
+            server.serve_forever.side_effect = lambda: setattr(server, "restart", True)
+
+            def check_launch(*args):
+                camera.return_value.close.assert_called_once()
+                server.server_close.assert_called_once()
+                self.assertTrue(server.drive.closed.is_set())
+                self.assertEqual(args[2], str(app.WEB_DIR.parent / "start.sh"))
+                self.assertEqual(list(args[3:]), app.sys.argv[1:])
+
+            launch.side_effect = check_launch
+            app.main()
+            launch.assert_called_once()
+            for route in ("/", "/hold", "/touch"):
+                page = server.assets[route][0]
+                self.assertIn(app.VERSION.encode(), page)
+                self.assertIn(server.instance.encode(), page)
+
+
     def test_stream_sends_successive_frames(self):
         handler = Mock()
         handler.wfile = io.BytesIO()

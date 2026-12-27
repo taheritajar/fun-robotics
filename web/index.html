@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <h1>DiddyBorg</h1>
+  <h1>DiddyBorg <small>v{{version}}</small></h1>
   <nav><a href="/">Click</a><a href="/hold">Hold / keyboard</a><a href="/touch">Touch</a></nav>
   <img id="camera" alt="Robot camera view">
   <div id="status" aria-live="polite">Stopped</div>
@@ -24,6 +24,8 @@
   <label for="speed">Speed: <span id="speedlabel">100%</span></label>
   <input id="speed" type="range" min="0" max="100" value="100">
   <button id="photo">Save photo</button>
+  <button id="restart" data-instance="{{instance}}">Update &amp; restart</button>
+  <div id="restart-status" role="status"></div>
   <script src="/camera.js"></script>
   <script src="/controls.js"></script>
 </body>

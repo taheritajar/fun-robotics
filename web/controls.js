@@ -4,6 +4,7 @@ const hold = location.pathname !== "/";
 const keys = new Set();
 const speed = document.getElementById("speed");
 const feedback = document.getElementById("status");
+let restarting = false;
 let desired = [0, 0];
 let sending = false;
 let pending = false;
@@ -13,6 +14,7 @@ speed.oninput = () => {
 };
 
 function drive(left, right) {
+  if (restarting) return;
   desired = [left, right];
   send();
 }
@@ -24,6 +26,7 @@ function stopDriving() {
 
 // Serialize requests and send a queued stop as soon as the current request ends.
 async function send() {
+  if (restarting) return;
   if (sending) {
     pending = true;
     return;
@@ -127,3 +130,43 @@ async function refreshBattery() {
 refreshBattery();
 setInterval(refreshBattery, 5000);
 send();
+
+const restart = document.getElementById("restart");
+const restartStatus = document.getElementById("restart-status");
+
+restart.onclick = async () => {
+  stopDriving();
+  if (!confirm("Stop the motors, pull the latest code and restart DiddyBorg?")) return;
+  restarting = true;
+  document.querySelectorAll("button, input").forEach(control => control.disabled = true);
+  const instance = restart.dataset.instance;
+  restartStatus.textContent = "Updating and restarting...";
+  try {
+    const response = await fetch("/restart", {
+      method: "POST",
+      headers: {"X-DiddyBorg-Instance": instance},
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) {
+      restartStatus.textContent = await response.text();
+      return;
+    }
+  } catch {
+    // Shutdown may close the connection before the reply arrives.
+  }
+  for (let attempt = 0; attempt < 45; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      const response = await fetch("/instance", {
+        cache: "no-store", signal: AbortSignal.timeout(1000)
+      });
+      if (response.ok && await response.text() !== instance) {
+        location.reload();
+        return;
+      }
+    } catch {
+      // The server is offline during git pull and camera startup.
+    }
+  }
+  restartStatus.textContent = "Restart not confirmed. Check the Pi and reload this page.";
+};

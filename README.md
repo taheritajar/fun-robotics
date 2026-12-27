@@ -115,6 +115,17 @@ runs. Use a trusted upstream branch and configure Git access without prompts.
 If all three attempts fail, the server stays off. Run
 `sh ~/fun-robotics/start.sh --camera-only` in a terminal to see errors.
 
+## Running version and restart
+
+The controls show the app version and Git revision captured at startup.
+A dirty suffix indicates local changes to tracked files. Without Git metadata
+only the app version appears. Bump `VERSION` in `diddyborg_web.py` for releases.
+
+**Update & restart** stops motion and closes the camera before running
+`sh start.sh` with the original options. The browser reloads after startup.
+Anyone who can access the controls can trigger this. If the pull fails,
+fix Git access on the Pi and run `sh start.sh` again.
+
 ## Changes and safety
 
 - Uses Picamera2 with the RGB888 format, giving OpenCV BGR pixel order.
