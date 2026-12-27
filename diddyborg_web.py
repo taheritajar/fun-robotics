@@ -2,6 +2,7 @@
 """DiddyBorg controller with Picamera2 and expiring motor commands."""
 import argparse
 import datetime
+import errno
 import math
 import os
 import secrets
@@ -13,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 MAX_POWER = 0.50  # Default duty cycle until the per-channel load is verified.
 LEASE_SECONDS = 0.65
 IMAGE_SIZE = (240, 180)
@@ -339,14 +340,29 @@ def main():
     drive = camera = server = None
     board = None
     try:
+        # Reserve the port before a duplicate launch can reset the motor board.
+        try:
+            server = ThreadingHTTPServer((args.host, args.port), WebServer)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            raise SystemExit(
+                f"Port {args.port} is busy. Check for an existing DiddyBorg window or desktop autostart."
+            ) from None
+        server.restart = False
+        try:
+            camera = Camera(flip=not args.no_flip)
+        except RuntimeError as exc:
+            if "device or resource busy" not in str(exc.__cause__ or exc).lower():
+                raise
+            raise SystemExit(
+                "Camera busy. Identify the owner with: sudo fuser -v /dev/video* /dev/media*"
+            ) from None
         if not args.camera_only:
             from thunderborg import ThunderBorg
             board = ThunderBorg(args.bus, args.address)
             print(f"ThunderBorg verified at 0x{args.address:02x}")
         drive = Drive(board, args.max_power / 100)
-        camera = Camera(flip=not args.no_flip)
-        server = ThreadingHTTPServer((args.host, args.port), WebServer)
-        server.restart = False
         server.instance = secrets.token_hex(16)
         server.assets = {
             route: ((WEB_DIR / name).read_bytes(), mime)

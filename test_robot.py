@@ -9,6 +9,27 @@ from thunderborg import ThunderBorg
 
 
 class WebServerTests(unittest.TestCase):
+    def test_busy_resources_leave_motors_alone(self):
+        import diddyborg_web as app
+        with patch.object(app, "Camera") as camera, patch.object(
+            app, "ThreadingHTTPServer"
+        ) as http, patch("thunderborg.ThunderBorg") as board, patch.object(
+            app.sys, "argv", ["robot", "--photo-dir", "."]
+        ):
+            http.side_effect = OSError(app.errno.EADDRINUSE, "busy")
+            with self.assertRaisesRegex(SystemExit, "Port 8080"):
+                app.main()
+            camera.assert_not_called()
+            http.side_effect = None
+            error = RuntimeError("Camera init failed")
+            error.__cause__ = RuntimeError("Device or resource busy")
+            camera.side_effect = error
+            with self.assertRaisesRegex(SystemExit, "Camera busy"):
+                app.main()
+            http.return_value.server_close.assert_called_once()
+            board.assert_not_called()
+
+
     def test_restart(self):
         handler = WebServer.__new__(WebServer)
         handler.server = Mock(instance="current", restart=False)
