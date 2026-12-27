@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DiddyBorg</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <h1>DiddyBorg</h1>
+  <nav><a href="/">Click</a><a href="/hold">Hold / keyboard</a><a href="/touch">Touch</a></nav>
+  <img id="camera" src="/cam.jpg" alt="Robot camera view">
+  <div id="status" aria-live="polite">Stopped</div>
+  <div id="battery"></div>
+  <div class="controls">
+    <button data-drive="-1,1">Spin left</button>
+    <button data-drive="1,1">Forward</button>
+    <button data-drive="1,-1">Spin right</button>
+    <button data-drive="0,1">Turn left</button>
+    <button data-drive="-1,-1">Reverse</button>
+    <button data-drive="1,0">Turn right</button>
+    <button class="stop" id="stop">Stop</button>
+  </div>
+  <label for="speed">Speed: <span id="speedlabel">100%</span></label>
+  <input id="speed" type="range" min="0" max="100" value="100">
+  <button id="photo">Save photo</button>
+  <script src="/camera.js"></script>
+  <script src="/controls.js"></script>
+</body>
+</html>

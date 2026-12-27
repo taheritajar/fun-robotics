@@ -1,9 +1,8 @@
 # DiddyBorg — Python 3 / Picamera2
 
-This version uses the modern Raspberry Pi camera stack and includes a small,
-independent `PicoBorgRev.py` driver for the PicoBorg Reverse. It is not the
-original vendor driver. It checks the controller identity and enables the
-board's communications failsafe before allowing movement.
+The controller uses Picamera2 and a ThunderBorg on I2C bus 1 at `0x15`.
+At startup it checks the board ID, stops both motors and verifies the
+communications failsafe. Battery voltage is sampled while stopped.
 
 ## Install dependencies
 
@@ -29,7 +28,7 @@ sudo usermod -aG i2c,video "$USER"
 sudo reboot
 ```
 
-After rebooting, check the camera and controller (default address 0x44):
+After rebooting, check the camera and controller (default address 0x15):
 
 ```bash
 rpicam-hello --list-cameras
@@ -57,7 +56,8 @@ Verify the imports:
 .venv/bin/python -c "from picamera2 import Picamera2; import cv2, smbus2; print('Imports OK')"
 ```
 
-The included `PicoBorgRev.py` must be in the same directory as `diddyborg_web.py`.
+Keep `thunderborg.py` and the entire `web/` folder beside `diddyborg_web.py`.
+Restart the server after editing the web files.
 
 ## Start with camera-only mode
 
@@ -77,12 +77,9 @@ the physical emergency-stop circuit. Run:
 uv run --no-project python diddyborg_web.py
 ```
 
-If the physical EPO switch is safely cleared but the board's latch still
-needs resetting, start with `--reset-epo`. Do not bypass the EPO switch.
-
 Other options:
 
-- `--address 0x44`: set board address if different from default.
+- `--address 0x15`: set board address if different from default.
 - `--bus 1`: select I2C bus if different from default.
 - `--no-flip`: leave the camera image unrotated.
 - `--port 8080`: choose the web server port.
@@ -109,10 +106,10 @@ hardware, and verify each wheel's direction at low speed before driving.
 - A software timeout is not a substitute for a physical emergency stop.
 - The bundled driver is a limited independent implementation using
   published protocol information. The real camera, I2C board, motor
-  polarity, EPO and failsafe behavior still require hardware verification.
+  polarity and failsafe behavior still require hardware verification.
 
 ## References
 
 - [Raspberry Pi camera software](https://www.raspberrypi.com/documentation/accessories/camera-software.html)
-- [PicoBorg Reverse I2C protocol reference (independent Rust library)](https://docs.rs/picoborgrev/latest/src/picoborgrev/lib.rs.html)
+- [ThunderBorg I2C protocol reference](https://python-thunderborg.readthedocs.io/en/latest/_modules/tborg/tborg.html)
 - [uv installation](https://docs.astral.sh/uv/getting-started/installation/)

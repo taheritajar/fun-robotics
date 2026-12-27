@@ -24,6 +24,7 @@ class Drive:
         self.speed = (0.0, 0.0)
         self.deadline = 0.0
         self.error = None
+        self.voltage = None
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -43,10 +44,11 @@ class Drive:
             self.speed = (0.0, 0.0)
             self.deadline = 0.0
             if self.board and not self.closed.is_set():
-                self.board.MotorsOff()
+                self.board.stop()
 
     def loop(self):
         moving = False
+        next_read = 0.0
         while not self.closed.wait(0.05):
             with self.lock:
                 if not self.board or self.error:
@@ -55,20 +57,24 @@ class Drive:
                     if time.monotonic() < self.deadline and any(self.speed):
                         left, right = self.speed
                         # Preserve the motor mapping and polarity in the original script.
-                        self.board.SetMotor1(right * MAX_POWER)
-                        self.board.SetMotor2(-left * MAX_POWER)
+                        self.board.set_motors(right * MAX_POWER, -left * MAX_POWER)
                         moving = True
                     elif moving:
-                        self.board.MotorsOff()
+                        self.board.stop()
                         self.speed = (0.0, 0.0)
                         moving = False
+                    elif time.monotonic() >= next_read:
+                        # Only poll while stopped so reads cannot delay motor refreshes.
+                        self.voltage = self.board.voltage()
+                        next_read = time.monotonic() + 5
                 except Exception as exc:
+                    self.voltage = None
                     self.error = f"Motor communication error: {exc}"
                     self.speed = (0.0, 0.0)
                     self.deadline = 0.0
                     print(self.error, flush=True)
                     try:
-                        self.board.MotorsOff()
+                        self.board.stop()
                     except Exception:
                         pass
                     # Hardware failsafe remains enabled and receives no further commands.
@@ -135,91 +141,16 @@ class Camera:
                 self.camera.close()
 
 
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DiddyBorg</title><style>
-body{font:16px system-ui,sans-serif;max-width:680px;margin:20px auto;padding:0 12px;background:#fafafa;color:#20232b}
-h1{font-size:24px}nav{display:flex;gap:16px;margin-bottom:12px}a{color:#135eac}
-img{width:100%;max-height:420px;object-fit:contain;background:#161616;border-radius:8px}
-.controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
-button{padding:20px 6px;min-height:60px;font-size:16px;font-weight:600;touch-action:none}
-.stop{grid-column:1/-1;background:#b52026;color:white;border:0;border-radius:5px}
-input{width:100%}#status{min-height:1.5em}button:focus-visible{outline:3px solid #135eac}
-</style></head><body>
-<h1>DiddyBorg</h1><nav><a href="/">Click</a><a href="/hold">Hold / keyboard</a><a href="/touch">Touch</a></nav>
-<img id="camera" src="/cam.jpg" alt="Robot camera view">
-<div id="status" aria-live="polite">Stopped</div>
-<div class="controls">
-<button data-drive="-1,1">Spin left</button>
-<button data-drive="1,1">Forward</button>
-<button data-drive="1,-1">Spin right</button>
-<button data-drive="0,1">Turn left</button>
-<button data-drive="-1,-1">Reverse</button>
-<button data-drive="1,0">Turn right</button>
-<button class="stop" id="stop">Stop</button>
-</div>
-<label for="speed">Speed: <span id="speedlabel">100%</span></label>
-<input id="speed" type="range" min="0" max="100" value="100">
-<button id="photo">Save photo</button>
-<script>
-const hold = location.pathname !== "/";
-let desired=[0,0], inflight=false, keys=new Set();
-const speed=document.getElementById("speed"),status=document.getElementById("status");
-speed.oninput=()=>document.getElementById("speedlabel").textContent=speed.value+"%";
-function drive(l,r){desired=[l,r];send()}
-function stop(){keys.clear();drive(0,0)}
-async function send(){
-  if(inflight)return;
-  inflight=true;
-  const current=[...desired], k=Number(speed.value)/100;
-  try{
-    const moving=current.some(Boolean)&&k>0;
-    const target=moving?"/set/"+(current[0]*k)+"/"+(current[1]*k):"/off";
-    const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(500)});
-    const message=await response.text();
-    if(!response.ok){desired=[0,0];keys.clear()}
-    status.textContent=message;
-  }catch(e){desired=[0,0];keys.clear();status.textContent="Connection lost; motor command expires"}
-  finally{inflight=false}
+WEB_DIR = Path(__file__).resolve().parent / "web"
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/hold": ("index.html", "text/html"),
+    "/touch": ("index.html", "text/html"),
+    "/stream": ("stream.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/camera.js": ("camera.js", "text/javascript"),
+    "/controls.js": ("controls.js", "text/javascript"),
 }
-setInterval(()=>{if(desired.some(Boolean))send();else if(status.textContent.startsWith("Speeds:"))send()},150);
-document.querySelectorAll("[data-drive]").forEach(button=>{
-  const values=button.dataset.drive.split(",").map(Number);
-  if(hold){
-    button.onpointerdown=e=>{e.preventDefault();button.setPointerCapture(e.pointerId);drive(...values)};
-    button.onpointerup=stop;button.onpointercancel=stop;button.onlostpointercapture=stop;
-  }else{button.onclick=()=>drive(...values)}
-});
-document.getElementById("stop").onclick=stop;
-function keyboard(){
-  let l=0,r=0;
-  const up=keys.has("ArrowUp"),down=keys.has("ArrowDown"),
-        left=keys.has("ArrowLeft"),right=keys.has("ArrowRight");
-  if(up&&!down){l=left&&!right?0.1:1;r=right&&!left?0.1:1}
-  else if(down&&!up){l=left&&!right?-0.1:-1;r=right&&!left?-0.1:-1}
-  else if(!up&&!down&&left!==right){l=left?-1:1;r=-l}
-  drive(l,r);
-}
-if(hold){
-  addEventListener("keydown",e=>{if(e.key.startsWith("Arrow")){e.preventDefault();keys.add(e.key);keyboard()}});
-  addEventListener("keyup",e=>{if(e.key.startsWith("Arrow")){e.preventDefault();keys.delete(e.key);keyboard()}});
-}
-addEventListener("blur",stop);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)stop()});
-addEventListener("pagehide",()=>{desired=[0,0];fetch("/off",{keepalive:true}).catch(()=>{})});
-document.getElementById("photo").onclick=async()=>{
-  try{const r=await fetch("/photo",{cache:"no-store"});status.textContent=await r.text()}catch(e){status.textContent="Photo request failed"}
-};
-const image=document.getElementById("camera");
-function refresh(){setTimeout(()=>{image.src="/cam.jpg?"+Date.now()},500)}
-image.onload=refresh;image.onerror=refresh;if(image.complete)refresh();
-send();
-</script></body></html>"""
-
-STREAM = """<!doctype html><html><body style="margin:0;text-align:center"><img id="cam" src="/cam.jpg" alt="Robot camera" style="max-width:100%;width:640px"><script>
-const cam=document.getElementById("cam");function refresh(){setTimeout(()=>cam.src="/cam.jpg?"+Date.now(),500)}cam.onload=refresh;cam.onerror=refresh;if(cam.complete)refresh();
-</script></body></html>"""
 
 
 class WebServer(BaseHTTPRequestHandler):
@@ -240,10 +171,12 @@ class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         drive = self.server.drive
-        if path in ("/", "/hold", "/touch"):
-            self.send(PAGE, "text/html; charset=utf-8")
-        elif path == "/stream":
-            self.send(STREAM, "text/html; charset=utf-8")
+        if path in ASSETS:
+            content, mime = self.server.assets[path]
+            self.send(content, mime + "; charset=utf-8")
+        elif path == "/battery":
+            voltage = drive.voltage
+            self.send(f"Battery: {voltage:.2f} V" if voltage is not None else "")
         elif path == "/cam.jpg":
             frame = self.server.camera.latest()
             if frame:
@@ -293,7 +226,7 @@ class WebServer(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         # Avoid logging every frame and motor heartbeat.
-        if self.path.split("?")[0] not in ("/cam.jpg", "/off") and not self.path.startswith("/set/"):
+        if self.path.split("?")[0] not in ("/cam.jpg", "/off", "/battery") and not self.path.startswith("/set/"):
             super().log_message(fmt, *args)
 
 
@@ -302,27 +235,26 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bus", type=int, default=1)
-    parser.add_argument("--address", type=lambda val: int(val, 0), default=0x44)
+    parser.add_argument("--address", type=lambda val: int(val, 0), default=0x15)
     parser.add_argument("--photo-dir", type=Path, default=Path.home() / "diddyborg-photos")
     parser.add_argument("--no-flip", action="store_true", help="Do not rotate the camera image 180 degrees")
     parser.add_argument("--camera-only", action="store_true", help="Test the camera without motor hardware")
-    parser.add_argument("--reset-epo", action="store_true", help="Reset the EPO latch only after verifying the physical stop switch is clear")
     args = parser.parse_args()
     args.photo_dir.mkdir(parents=True, exist_ok=True)
     drive = camera = server = None
     board = None
     try:
         if not args.camera_only:
-            from PicoBorgRev import PicoBorgRev
-            board = PicoBorgRev(args.bus, args.address)
-            if args.reset_epo:
-                board.ResetEpo()
-            if board.GetEpo():
-                raise RuntimeError("Emergency stop latched. Check the physical switch and restart with --reset-epo only when safe.")
-            print(f"PicoBorg Reverse verified at 0x{args.address:02x}")
+            from thunderborg import ThunderBorg
+            board = ThunderBorg(args.bus, args.address)
+            print(f"ThunderBorg verified at 0x{args.address:02x}")
         drive = Drive(board)
         camera = Camera(flip=not args.no_flip)
         server = ThreadingHTTPServer((args.host, args.port), WebServer)
+        server.assets = {
+            route: ((WEB_DIR / name).read_bytes(), mime)
+            for route, (name, mime) in ASSETS.items()
+        }
         server.drive, server.camera, server.photo_dir = drive, camera, args.photo_dir
         print(f"Listening on http://{args.host}:{args.port}", flush=True)
         server.serve_forever()
