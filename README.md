@@ -97,6 +97,24 @@ Check each wheel's direction at low speed before driving.
 The camera uses MJPEG at `/camera.mjpg` with a 30 fps capture target.
 `/cam.jpg` serves a single frame.
 
+## Start at Raspberry Pi OS desktop login
+
+Create `~/.config/autostart/diddyborg.desktop` under the mad account.
+Enable desktop auto-login for unattended startup.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=DiddyBorg
+Exec=/bin/sh /home/mad/fun-robotics/start.sh
+Terminal=false
+```
+
+The script runs `git pull --ff-only` before every launch, including manual
+runs. Use a trusted upstream branch and configure Git access without prompts.
+If all three attempts fail, the server stays off. Run
+`sh ~/fun-robotics/start.sh --camera-only` in a terminal to see errors.
+
 ## Changes and safety
 
 - Uses Picamera2 with the RGB888 format, giving OpenCV BGR pixel order.
