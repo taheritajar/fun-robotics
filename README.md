@@ -1,4 +1,4 @@
-# DiddyBorg — Python 3 / Picamera2
+# Fun-Robotics — Python 3 / Picamera2
 
 The controller uses Picamera2 and a ThunderBorg on I2C bus 1 at `0x15`.
 At startup it checks the board ID, stops both motors and verifies the
@@ -94,7 +94,9 @@ fully charged pack voltage before raising the limit with `--max-power`.
 The ThunderBorg is rated for 5 A per channel. PWM does not limit current.
 Check each wheel's direction at low speed before driving.
 
-The camera uses MJPEG at `/camera.mjpg` with a 30 fps capture target.
+The camera uses MJPEG at `/camera.mjpg` at 15-30 fps.
+In dim light, longer exposures can cause motion blur. Adjust `EXPOSURE_EV`
+in `diddyborg_web.py` (default +1.0, neutral 0.0) and restart to tune brightness.
 `/cam.jpg` serves a single frame.
 
 ## Start at Raspberry Pi OS desktop login
@@ -105,7 +107,7 @@ Enable desktop auto-login for unattended startup.
 ```ini
 [Desktop Entry]
 Type=Application
-Name=DiddyBorg
+Name=Fun-Robotics
 Exec=/bin/sh /home/mad/fun-robotics/start.sh
 Terminal=false
 ```

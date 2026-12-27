@@ -8,6 +8,25 @@ from diddyborg_web import Drive, WebServer, motor_outputs
 from thunderborg import ThunderBorg
 
 
+class CameraTests(unittest.TestCase):
+    def test_low_light_configuration(self):
+        import diddyborg_web as app
+        picamera = Mock()
+        sensor = picamera.Picamera2.return_value
+        sensor.camera_properties = {"Model": "imx219"}
+        sensor.capture_metadata.return_value = {"ScalerCrop": (0, 0, 3280, 2464)}
+        with patch.dict("sys.modules", {"picamera2": picamera, "cv2": Mock()}), patch.object(
+            app.threading, "Thread"
+        ), patch("builtins.print"):
+            app.Camera().close()
+        config = sensor.create_video_configuration.call_args.kwargs
+        self.assertEqual(config["raw"]["size"], (1640, 1232))
+        controls = config["controls"]
+        self.assertTrue(controls["AeEnable"])
+        self.assertEqual(controls["ExposureValue"], app.EXPOSURE_EV)
+        self.assertEqual(controls["FrameDurationLimits"], (33333, 66666))
+
+
 class WebServerTests(unittest.TestCase):
     def test_busy_resources_leave_motors_alone(self):
         import diddyborg_web as app
@@ -41,7 +60,7 @@ class WebServerTests(unittest.TestCase):
         handler.headers = {}
         handler.do_POST()
         self.assertFalse(handler.server.restart)
-        handler.headers["X-DiddyBorg-Instance"] = "current"
+        handler.headers["X-Fun-Robotics-Instance"] = "current"
         handler.do_POST()
         board.stop.assert_called_once()
         with self.assertRaises(RuntimeError):

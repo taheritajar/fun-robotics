@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DiddyBorg controller with Picamera2 and expiring motor commands."""
+"""Fun-Robotics controller with Picamera2 and expiring motor commands."""
 import argparse
 import datetime
 import errno
@@ -14,11 +14,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 MAX_POWER = 0.50  # Default duty cycle until the per-channel load is verified.
 LEASE_SECONDS = 0.65
 IMAGE_SIZE = (240, 180)
 FRAME_RATE = 30
+LOW_LIGHT_FPS = 15
+EXPOSURE_EV = 1.0  # Raise the auto-exposure target by one stop.
 
 
 def motor_outputs(left, right, max_power=MAX_POWER):
@@ -118,7 +120,12 @@ class Camera:
                 options["raw"] = {"size": (1640, 1232)}
             config = self.camera.create_video_configuration(
                 main={"size": IMAGE_SIZE, "format": "RGB888"},
-                controls={"FrameRate": FRAME_RATE},
+                controls={
+                    "AeEnable": True,
+                    "ExposureValue": EXPOSURE_EV,
+                    # Allow longer exposures in dim rooms (microseconds per frame).
+                    "FrameDurationLimits": (1_000_000 // FRAME_RATE, 1_000_000 // LOW_LIGHT_FPS),
+                },
                 **options,
             )
             self.camera.configure(config)
@@ -237,7 +244,7 @@ class WebServer(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/restart":
             return self.send("Not found", status=404)
-        if self.headers.get("X-DiddyBorg-Instance") != self.server.instance:
+        if self.headers.get("X-Fun-Robotics-Instance") != self.server.instance:
             return self.send("Reload the controls before restarting", status=403)
 
         drive = self.server.drive
@@ -347,7 +354,7 @@ def main():
             if exc.errno != errno.EADDRINUSE:
                 raise
             raise SystemExit(
-                f"Port {args.port} is busy. Check for an existing DiddyBorg window or desktop autostart."
+                f"Port {args.port} is busy. Check for an existing Fun-Robotics window or desktop autostart."
             ) from None
         server.restart = False
         try:
@@ -373,7 +380,7 @@ def main():
             page = page.replace(b"{{version}}", version.encode())
             server.assets[route] = page.replace(b"{{instance}}", server.instance.encode()), mime
         server.drive, server.camera, server.photo_dir = drive, camera, args.photo_dir
-        print(f"DiddyBorg {version} listening on http://{args.host}:{args.port}", flush=True)
+        print(f"Fun-Robotics {version} listening on http://{args.host}:{args.port}", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopping...")

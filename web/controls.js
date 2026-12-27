@@ -136,7 +136,7 @@ const restartStatus = document.getElementById("restart-status");
 
 restart.onclick = async () => {
   stopDriving();
-  if (!confirm("Stop the motors, pull the latest code and restart DiddyBorg?")) return;
+  if (!confirm("Stop the motors, pull the latest code and restart Fun-Robotics?")) return;
   restarting = true;
   document.querySelectorAll("button, input").forEach(control => control.disabled = true);
   const instance = restart.dataset.instance;
@@ -144,7 +144,7 @@ restart.onclick = async () => {
   try {
     const response = await fetch("/restart", {
       method: "POST",
-      headers: {"X-DiddyBorg-Instance": instance},
+      headers: {"X-Fun-Robotics-Instance": instance},
       signal: AbortSignal.timeout(5000)
     });
     if (!response.ok) {

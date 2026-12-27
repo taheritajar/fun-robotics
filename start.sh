@@ -7,7 +7,7 @@ export PYTHONUNBUFFERED=1
 attempt=1
 until GIT_TERMINAL_PROMPT=0 git pull --ff-only; do
     if [ "$attempt" -ge 3 ]; then
-        echo "Update failed. DiddyBorg was not started." >&2
+        echo "Update failed. Fun-Robotics was not started." >&2
         exit 1
     fi
     attempt=$((attempt + 1))
