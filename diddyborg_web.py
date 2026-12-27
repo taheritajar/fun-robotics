@@ -9,20 +9,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Original nominal battery and motor voltages; confirm on your own hardware.
-MAX_POWER = min(1.0, 6.0 / (1.2 * 10))
+MAX_POWER = 0.50  # Default duty cycle until the per-channel load is verified.
 LEASE_SECONDS = 0.65
 IMAGE_SIZE = (240, 180)
-FRAME_RATE = 10
+FRAME_RATE = 30
 
 
-def motor_outputs(left, right):
+def motor_outputs(left, right, max_power=MAX_POWER):
     """Motor A drives the left wheels and B the right. Positive is forward on both."""
-    return left * MAX_POWER, right * MAX_POWER
+    return left * max_power, right * max_power
 
 
 class Drive:
-    def __init__(self, board):
+    def __init__(self, board, max_power=MAX_POWER):
+        self.max_power = max_power
         self.board = board
         self.lock = threading.Lock()
         self.closed = threading.Event()
@@ -60,7 +60,7 @@ class Drive:
                     continue
                 try:
                     if time.monotonic() < self.deadline and any(self.speed):
-                        self.board.set_motors(*motor_outputs(*self.speed))
+                        self.board.set_motors(*motor_outputs(*self.speed, self.max_power))
                         moving = True
                     elif moving:
                         self.board.stop()
@@ -97,7 +97,7 @@ class Camera:
         self.cv2 = cv2
         self.camera = Picamera2()
         self.frame = None
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
         self.closed = threading.Event()
         try:
             config = self.camera.create_video_configuration(
@@ -119,16 +119,28 @@ class Camera:
                 image = self.camera.capture_array("main")
                 if self.flip:
                     image = self.cv2.flip(image, -1)
-                ok, jpeg = self.cv2.imencode(".jpg", image)
+                ok, jpeg = self.cv2.imencode(".jpg", image, [self.cv2.IMWRITE_JPEG_QUALITY, 80])
                 if ok:
                     with self.lock:
                         self.frame = jpeg.tobytes()
+                        self.lock.notify_all()
             except Exception as exc:
                 if not self.closed.is_set():
                     print(f"Camera error: {exc}", flush=True)
                     with self.lock:
                         self.frame = None
+                        self.lock.notify_all()
                 return
+
+    def next_frame(self, previous):
+        # Each viewer skips frames captured while its last write was blocked.
+        with self.lock:
+            self.lock.wait_for(
+                lambda: self.frame is not previous or self.closed.is_set(), timeout=2
+            )
+            if self.closed.is_set() or self.frame is previous:
+                return None
+            return self.frame
 
     def latest(self):
         with self.lock:
@@ -136,6 +148,8 @@ class Camera:
 
     def close(self):
         self.closed.set()
+        with self.lock:
+            self.lock.notify_all()
         try:
             self.camera.stop()
         finally:
@@ -171,6 +185,23 @@ class WebServer(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def stream_camera(self):
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            frame = None
+            while True:
+                frame = self.server.camera.next_frame(frame)
+                if frame is None:
+                    return
+                header = (f"--frame\r\nContent-Type: image/jpeg\r\n"
+                          f"Content-Length: {len(frame)}\r\n\r\n")
+                self.wfile.write(header.encode("ascii") + frame + b"\r\n")
+        except (ConnectionError, TimeoutError):
+            return  # Viewer disconnected or stopped reading.
+
     def do_GET(self):
         path = urlsplit(self.path).path
         drive = self.server.drive
@@ -180,6 +211,8 @@ class WebServer(BaseHTTPRequestHandler):
         elif path == "/battery":
             voltage = drive.voltage
             self.send(f"Battery: {voltage:.2f} V" if voltage is not None else "")
+        elif path == "/camera.mjpg":
+            self.stream_camera()
         elif path == "/cam.jpg":
             frame = self.server.camera.latest()
             if frame:
@@ -229,7 +262,9 @@ class WebServer(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         # Avoid logging every frame and motor heartbeat.
-        if self.path.split("?")[0] not in ("/cam.jpg", "/off", "/battery") and not self.path.startswith("/set/"):
+        # A timeout or malformed request can be logged before parsing the path.
+        path = getattr(self, "path", "").partition("?")[0]
+        if path not in ("/cam.jpg", "/off", "/battery") and not path.startswith("/set/"):
             super().log_message(fmt, *args)
 
 
@@ -242,7 +277,11 @@ def main():
     parser.add_argument("--photo-dir", type=Path, default=Path.home() / "diddyborg-photos")
     parser.add_argument("--no-flip", action="store_true", help="Do not rotate the camera image 180 degrees")
     parser.add_argument("--camera-only", action="store_true", help="Test the camera without motor hardware")
+    parser.add_argument("--max-power", type=float, default=MAX_POWER * 100,
+                        help="Maximum motor PWM percentage (default 50)")
     args = parser.parse_args()
+    if not 0 < args.max_power <= 100:
+        parser.error("--max-power must be greater than 0 and at most 100")
     args.photo_dir.mkdir(parents=True, exist_ok=True)
     drive = camera = server = None
     board = None
@@ -251,7 +290,7 @@ def main():
             from thunderborg import ThunderBorg
             board = ThunderBorg(args.bus, args.address)
             print(f"ThunderBorg verified at 0x{args.address:02x}")
-        drive = Drive(board)
+        drive = Drive(board, args.max_power / 100)
         camera = Camera(flip=not args.no_flip)
         server = ThreadingHTTPServer((args.host, args.port), WebServer)
         server.assets = {

@@ -88,9 +88,14 @@ Other options:
 Open `/` for click controls, `/hold` for hold controls and arrow keys,
 or `/touch` for touch controls.
 
-The original nominal motor/battery voltages (6 V and 12 V) are retained,
-so commands are capped at 50% board output. Verify these ratings for your
-hardware, and verify each wheel's direction at low speed before driving.
+The default cap is 50% board output. The speed slider scales this cap.
+For the six 12 V motors, check the combined current per channel and the
+fully charged pack voltage before raising the limit with `--max-power`.
+The ThunderBorg is rated for 5 A per channel. PWM does not limit current.
+Check each wheel's direction at low speed before driving.
+
+The camera uses MJPEG at `/camera.mjpg` with a 30 fps capture target.
+`/cam.jpg` serves a single frame.
 
 ## Changes and safety
 

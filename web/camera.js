@@ -1,12 +1,17 @@
 const camera = document.getElementById("camera");
-let refreshTimer;
+let retry;
 
-function refreshCamera() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => {
-    camera.src = "/cam.jpg?" + Date.now();
-  }, 500);
+function connectCamera() {
+  clearTimeout(retry);
+  if (document.hidden) {
+    camera.removeAttribute("src");
+  } else {
+    camera.src = "/camera.mjpg?" + Date.now();
+  }
 }
 
-camera.onload = camera.onerror = refreshCamera;
-if (camera.complete) refreshCamera();
+camera.onerror = () => {
+  if (!document.hidden) retry = setTimeout(connectCamera, 1000);
+};
+document.addEventListener("visibilitychange", connectCamera);
+connectCamera();

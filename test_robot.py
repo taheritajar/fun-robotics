@@ -1,10 +1,34 @@
 """Hardware-free regression tests. Run with python -m unittest."""
+import io
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from diddyborg_web import Drive, motor_outputs
+from diddyborg_web import Drive, WebServer, motor_outputs
 from thunderborg import ThunderBorg
+
+
+class WebServerTests(unittest.TestCase):
+    def test_stream_sends_successive_frames(self):
+        handler = Mock()
+        handler.wfile = io.BytesIO()
+        camera = handler.server.camera
+        camera.next_frame.side_effect = [b"one", b"two", None]
+        WebServer.stream_camera(handler)
+        part = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 3\r\n\r\n"
+        self.assertEqual(handler.wfile.getvalue(), part + b"one\r\n" + part + b"two\r\n")
+        camera.next_frame.assert_called_with(b"two")
+
+
+    @patch("http.server.BaseHTTPRequestHandler.log_message")
+    def test_logging_before_request_parsing(self, log):
+        handler = WebServer.__new__(WebServer)
+        handler.log_message("Request timed out")
+        log.assert_called_once_with("Request timed out")
+
+        handler.path = "/cam.jpg?123"
+        handler.log_message("Camera frame")
+        self.assertEqual(log.call_count, 1)
 
 
 class ControllerTests(unittest.TestCase):
@@ -59,6 +83,9 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(OSError):
             ThunderBorg()
         self.bus.close.assert_called_once()
+
+    def test_custom_power(self):
+        self.assertEqual(motor_outputs(1, -0.5, 0.8), (0.8, -0.4))
 
     def test_arrow_directions(self):
         # Forward, reverse, spin left, spin right in ThunderBorg channel order.
